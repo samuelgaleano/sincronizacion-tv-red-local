@@ -60,12 +60,22 @@ function screenDir(id) {
   return path.join(UPLOADS_DIR, `screen${id}`);
 }
 
+// Las carpetas de imagenes no se versionan (.gitignore excluye uploads/**), asi que
+// en una instalacion limpia —o dentro del contenedor, donde .dockerignore tampoco las
+// copia— no existen. Hay que crearlas al arrancar y antes de cada lectura: sin esto
+// readdirSync lanza ENOENT sin capturar y el proceso entero se cae.
+function ensureScreenDirs() {
+  SCREEN_IDS.forEach((id) => fs.mkdirSync(screenDir(id), { recursive: true }));
+}
+ensureScreenDirs();
+
 function isValidScreen(id) {
   return SCREEN_IDS.includes(id);
 }
 
 function syncOrderWithDisk(id) {
   const dir = screenDir(id);
+  fs.mkdirSync(dir, { recursive: true });
   const filesOnDisk = fs.readdirSync(dir).filter((f) => !f.startsWith('.'));
   let order = config[id].order.filter((f) => filesOnDisk.includes(f));
   filesOnDisk.forEach((f) => {
