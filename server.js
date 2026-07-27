@@ -67,8 +67,32 @@ function screenDir(id) {
 function ensureScreenDirs() {
   SCREEN_IDS.forEach((id) => fs.mkdirSync(screenDir(id), { recursive: true }));
 }
+
+// La demo publica corre sin disco persistente (el plan free no lo tiene), asi que en
+// cada reinicio uploads/ vuelve a estar vacio y quien entra se encuentra tres pantallas
+// en blanco: parece que el sistema no funciona, cuando en realidad esta recien
+// arrancado. seed/ SI se versiona y trae un cartel de ejemplo por pantalla; se copia
+// solo si la carpeta esta vacia, para no pisar lo que haya subido alguien.
+const SEED_DIR = path.join(__dirname, 'seed');
+const SEED_POR_PANTALLA = { 1: 'menu.png', 2: 'promo.png', 3: 'bienvenida.png' };
+
+function seedScreensIfEmpty() {
+  SCREEN_IDS.forEach((id) => {
+    const origen = path.join(SEED_DIR, SEED_POR_PANTALLA[id] || '');
+    const dir = screenDir(id);
+    try {
+      if (!fs.existsSync(origen)) return;
+      if (fs.readdirSync(dir).filter((f) => !f.startsWith('.')).length > 0) return;
+      fs.copyFileSync(origen, path.join(dir, SEED_POR_PANTALLA[id]));
+    } catch (e) {
+      console.error(`[arranque] no se pudo sembrar la pantalla ${id}:`, e.message);
+    }
+  });
+}
+
 try {
   ensureScreenDirs();
+  seedScreensIfEmpty();
 } catch (e) {
   // Si el proceso no tiene permiso de escritura, se avisa y se sigue sirviendo:
   // las pantallas se veran vacias, pero el servidor no se cae.
