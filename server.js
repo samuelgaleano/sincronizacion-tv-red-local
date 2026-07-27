@@ -140,9 +140,47 @@ function broadcastScreenUpdate(id) {
 app.use(express.json());
 // Health check para el proveedor de hosting (Render): responde 200 sin tocar estado.
 app.get('/healthz', (_req, res) => res.status(200).json({ ok: true }));
-app.use('/images', express.static(UPLOADS_DIR));
+// nosniff: aunque ya se fuerza la extension al guardar, si algo se colara igual el
+// navegador no debe adivinar el tipo y acabar ejecutando HTML servido desde este origen.
+app.use(
+  '/images',
+  express.static(UPLOADS_DIR, {
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    },
+  })
+);
 app.use('/admin', express.static(path.join(__dirname, 'public', 'admin')));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Tipos aceptados y la extension con la que se guardan. La extension SIEMPRE sale de
+// aqui, nunca del nombre que manda el cliente: heredar file.originalname permitia subir
+// un "evil.html" declarandolo image/png y quedaba servido bajo /images como text/html,
+// o sea XSS almacenado en el mismo origen de la demo.
+const TIPOS_PERMITIDOS = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+};
+
+// Firmas de los formatos aceptados. file.mimetype es solo la cabecera que envia el
+// cliente, asi que despues de guardar hay que mirar los bytes de verdad.
+function esImagenDeVerdad(buf) {
+  if (buf.length < 12) return false;
+  const hex = buf.subarray(0, 4).toString('hex');
+  if (hex === '89504e47') return true; // PNG
+  if (hex.startsWith('ffd8ff')) return true; // JPEG
+  if (buf.subarray(0, 3).toString('ascii') === 'GIF') return true; // GIF
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return true; // WEBP
+  }
+  return false;
+}
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -150,9 +188,9 @@ const storage = multer.diskStorage({
     cb(null, screenDir(id));
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
+    const ext = TIPOS_PERMITIDOS[file.mimetype] || '.bin';
     const safeBase = path
-      .basename(file.originalname, ext)
+      .basename(file.originalname, path.extname(file.originalname))
       .replace(/[^a-zA-Z0-9-_]/g, '_')
       .slice(0, 60);
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
@@ -164,7 +202,7 @@ const upload = multer({
   storage,
   limits: { fileSize: 25 * 1024 * 1024 }, // 25MB por imagen
   fileFilter: (req, file, cb) => {
-    if (/^image\/(jpeg|png|gif|webp)$/.test(file.mimetype)) {
+    if (TIPOS_PERMITIDOS[file.mimetype]) {
       cb(null, true);
     } else {
       cb(new Error('Solo se permiten imagenes (jpg, png, gif, webp)'));
@@ -295,7 +333,36 @@ app.post(
       return res.status(400).json({ error: 'No se recibieron archivos' });
     }
     const id = req.params.id;
-    req.files.forEach((f) => config[id].order.push(f.filename));
+
+    // Segunda barrera: el tipo declarado en el multipart lo pone el cliente, asi que ya
+    // en disco se comprueban los bytes reales. Lo que no sea una imagen se borra y no
+    // llega a entrar en el orden de la pantalla.
+    const validos = [];
+    for (const f of req.files) {
+      let ok = false;
+      try {
+        const fd = fs.openSync(f.path, 'r');
+        const cabecera = Buffer.alloc(12);
+        fs.readSync(fd, cabecera, 0, 12, 0);
+        fs.closeSync(fd);
+        ok = esImagenDeVerdad(cabecera);
+      } catch (e) {
+        ok = false;
+      }
+      if (ok) {
+        validos.push(f);
+      } else {
+        try {
+          fs.unlinkSync(f.path);
+        } catch (e) {
+          /* si no se puede borrar, al menos no se referencia */
+        }
+      }
+    }
+    if (validos.length === 0) {
+      return res.status(400).json({ error: 'El archivo no es una imagen valida' });
+    }
+    validos.forEach((f) => config[id].order.push(f.filename));
     saveConfig(config);
     broadcastScreenUpdate(id);
     res.json(getScreenState(id));
@@ -359,6 +426,17 @@ function broadcastStatus() {
   });
   io.to('admin').emit('status:update', status);
 }
+
+// Manejador de errores. Sin esto, un fallo de multer (archivo demasiado grande, tipo no
+// permitido) sale como la pagina de error de Express con la traza completa: le enseña al
+// visitante rutas del servidor y no le dice nada util.
+app.use((err, _req, res, _next) => {
+  console.error('[error]', err.message);
+  const esLimite = err.code === 'LIMIT_FILE_SIZE';
+  res.status(400).json({
+    error: esLimite ? 'La imagen supera el limite de 25 MB' : err.message || 'Peticion invalida',
+  });
+});
 
 io.on('connection', (socket) => {
   socket.on('display:join', (id) => {
