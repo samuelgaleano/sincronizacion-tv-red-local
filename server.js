@@ -67,7 +67,13 @@ function screenDir(id) {
 function ensureScreenDirs() {
   SCREEN_IDS.forEach((id) => fs.mkdirSync(screenDir(id), { recursive: true }));
 }
-ensureScreenDirs();
+try {
+  ensureScreenDirs();
+} catch (e) {
+  // Si el proceso no tiene permiso de escritura, se avisa y se sigue sirviendo:
+  // las pantallas se veran vacias, pero el servidor no se cae.
+  console.error('[arranque] no se pudieron crear las carpetas de imagenes:', e.message);
+}
 
 function isValidScreen(id) {
   return SCREEN_IDS.includes(id);
@@ -75,8 +81,16 @@ function isValidScreen(id) {
 
 function syncOrderWithDisk(id) {
   const dir = screenDir(id);
-  fs.mkdirSync(dir, { recursive: true });
-  const filesOnDisk = fs.readdirSync(dir).filter((f) => !f.startsWith('.'));
+  let filesOnDisk;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    filesOnDisk = fs.readdirSync(dir).filter((f) => !f.startsWith('.'));
+  } catch (e) {
+    // Esta funcion la llaman las rutas HTTP y los eventos de socket. Una excepcion
+    // aqui, fuera del manejador de Express, se lleva por delante todo el proceso.
+    console.error(`[pantalla ${id}] no se pudo leer ${dir}:`, e.message);
+    return config[id].order;
+  }
   let order = config[id].order.filter((f) => filesOnDisk.includes(f));
   filesOnDisk.forEach((f) => {
     if (!order.includes(f)) order.push(f);
