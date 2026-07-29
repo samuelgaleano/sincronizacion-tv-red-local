@@ -201,7 +201,9 @@ async function openAppViaDial(ip, appId = 'org.tizen.browser') {
   const url = `http://${ip.trim()}:8001/api/v2/applications/${appId}`;
   let response;
   try {
-    response = await fetch(url, { method: 'POST' });
+    // Timeout de 5s: si el destino acepta la conexion pero no responde, el fetch se
+    // quedaria colgado indefinidamente (amplificaria un agotamiento de recursos).
+    response = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(5000) });
   } catch (err) {
     throw new Error(`No se pudo contactar al TV por HTTP (DIAL): ${err.message}`);
   }
