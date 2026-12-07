@@ -31,7 +31,7 @@ const MAX_BYTES_POR_PANTALLA = Number(process.env.MAX_BYTES_POR_PANTALLA || 60 *
 // enmarcarlo (defensa contra clickjacking) sin romper la demo embebida.
 const FRAME_ANCESTORS =
   process.env.TV_FRAME_ANCESTORS ||
-  "'self' https://portafolio-pixies.vercel.app https://*.vercel.app";
+  "'self' https://www.pixiesdesigngroup.com https://pixiesdesigngroup.com https://portafolio-pixies.vercel.app https://*.vercel.app";
 
 const app = express();
 app.disable('x-powered-by'); // no anunciar Express/version
